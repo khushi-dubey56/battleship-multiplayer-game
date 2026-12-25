@@ -1,0 +1,261 @@
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Battleship</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+
+     <video class = "bg" autoplay muted loop playsinline>
+      <source src="ocean.mp4" type = "video/mp4">
+    </video>
+    <div class="shade"></div>
+
+    <div class="app">
+      <header>
+        <h1>BATTLESHIP</h1>
+        <p class="sub">Place your fleet, press Ready, then sink the enemy ships.</p>
+      </header>
+
+      <section class="card lobby">
+        <span class="label">Join a room:</span>
+        <button id="room13" class="room-btn">Room 13</button>
+        <button id="room14" class="room-btn">Room 14</button>
+        <span id="player-label" class="badge"></span>
+      </section>
+
+      <div id="status" class="status">Pick a room, place your ships on My board, then press Ready.</div>
+
+      <main class="boards">
+        <section class="card">
+          <h3>Enemy board <small>click to fire</small></h3>
+          <div id="board"></div>
+        </section>
+
+        <section class="card">
+          <h3>My board <small>click to place ships</small></h3>
+          <div id="myBoard"></div>
+          <div class="controls">
+            <button id="rotate">Rotate</button>
+            <span id="dirLabel">Horizontal</span>
+            <button id="ready" disabled>Ready</button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="overlay" class="overlay hidden">
+      <div class="overlay-box">
+        <h2 id="overlayTitle"></h2>
+        <p id="overlayText"></p>
+        <button id="playAgain">Play again</button>
+      </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+
+    <script>
+      const socket = io();
+      let myPlayer;
+
+      const statusBox = document.getElementById("status");
+      const board = document.getElementById("board");
+      const myBoard = document.getElementById("myBoard");
+      const rotateBtn = document.getElementById("rotate");
+      const dirLabel = document.getElementById("dirLabel");
+      const readyBtn = document.getElementById("ready");
+      const playercount = document.getElementById("player-label");
+      const overlay = document.getElementById("overlay");
+      const overlayTitle = document.getElementById("overlayTitle");
+      const overlayText = document.getElementById("overlayText");
+      const playAgainBtn = document.getElementById("playAgain");
+
+      playAgainBtn.addEventListener("click", () => location.reload());
+
+      //boards
+      function createBoard(container, clickable) {
+        const cells = [];
+        for (let row = 0; row < 10; row++) {
+          cells[row] = [];
+          for (let col = 0; col < 10; col++) {
+            const square = document.createElement("div");
+            square.className = "cell";
+            square.dataset.row = row;
+            square.dataset.col = col;
+            cells[row][col] = square;
+            if (clickable) {
+              square.addEventListener("click", () => {
+                const r = Number(square.dataset.row);
+                const c = Number(square.dataset.col);
+                socket.emit("fire", { row: r, col: c });
+              });
+            }
+            container.appendChild(square);
+          }
+        }
+        return cells;
+      }
+      const enemyCells = createBoard(board, true);
+      const myCells = createBoard(myBoard, false);
+
+      
+      const FLEET = [5, 4, 3, 3, 2];
+      let nextIndex = 0;
+      let placedShips = [];
+      let horizontal = true;
+
+      function getShipCells(row, col, size, ishorizontal) {
+        let newcells = [];
+        if (ishorizontal === true) {
+          while (size > 0) {
+            newcells.push([row, col]);
+            size--;
+            col++;
+          }
+        } else {
+          while (size > 0) {
+            newcells.push([row, col]);
+            size--;
+            row++;
+          }
+        }
+        return newcells;
+      }
+
+      rotateBtn.addEventListener("click", () => {
+        horizontal = !horizontal;
+        dirLabel.textContent = horizontal ? "Horizontal" : "Vertical";
+      });
+
+      myBoard.addEventListener("click", (e) => {
+        if (!e.target.classList.contains("cell")) return;
+        if (nextIndex >= FLEET.length) return;
+
+        const r = Number(e.target.dataset.row);
+        const c = Number(e.target.dataset.col);
+        const cells = getShipCells(r, c, FLEET[nextIndex], horizontal);
+
+        //square checking grid (limitations)
+        const inBounds = cells.every(
+          ([a, b]) => a >= 0 && a <= 9 && b >= 0 && b <= 9,
+        );
+        if (!inBounds) {
+          statusBox.textContent = "Ship goes outside the board";
+          return;
+        }
+
+        
+        const taken = placedShips.flat().map(([a, b]) => `${a},${b}`);
+        const overlaps = cells.some(([a, b]) => taken.includes(`${a},${b}`));
+        if (overlaps) {
+          statusBox.textContent = "Ships cannot overlap";
+          return;
+        }
+
+        // both checks done now save tge cells
+        for (const [a, b] of cells) {
+          myCells[a][b].classList.add("ship");
+        }
+        placedShips.push(cells);
+        nextIndex++;
+        statusBox.textContent = "";
+        if (nextIndex === FLEET.length) {
+          readyBtn.disabled = false;
+          statusBox.textContent = "All ships placed. Press Ready.";
+        }
+      });
+
+      readyBtn.addEventListener("click", () => {
+        socket.emit("place ships", placedShips);
+      });
+
+      // rooms 
+      const Clicks = document.querySelectorAll(".room-btn");
+      Clicks.forEach((button) => {
+        button.addEventListener("click", (e) => {
+          const room = e.target.id;
+          socket.emit("join room", room);
+        });
+      });
+
+      socket.on("assigned player", (player) => {
+        playercount.textContent = player;
+        myPlayer = player;
+      });
+      socket.on("room is full", () => {
+        playercount.textContent = "Room is full try another one";
+      });
+      socket.on("you are already in one room", () => {
+        playercount.textContent = "You are already in one room";
+      });
+
+      // placement feedback 
+      socket.on("ships accepted", () => {
+        readyBtn.disabled = true;
+        statusBox.textContent =
+          "Ships locked in. Waiting for your opponent.";
+      });
+      
+      //new line 
+      socket.on("game start", (firstPlayer) => {
+  statusBox.textContent =
+    firstPlayer === myPlayer
+      ? "Game started. Your turn!"
+      : "Game started. Opponent's turn.";
+});
+      socket.on("invalid placement", () => {
+        statusBox.textContent = "Server rejected that placement";
+      });
+      socket.on("not ready", () => {
+        statusBox.textContent = "Both players must place their ships first";
+      });
+
+      //  gameplay 
+      socket.on("fire result", (data) => {
+        statusBox.textContent = data.by === myPlayer ? "Opponent's turn" : "Your turn";
+
+        const grid = data.by === myPlayer ? enemyCells : myCells;
+        grid[data.row][data.col].classList.add(data.hit ? "hit" : "miss");
+      });
+      socket.on("invalid shot", () => {
+        statusBox.textContent = "Invalid shot";
+      });
+      socket.on("already fired", (data) => {
+        statusBox.textContent = `${data.row} , ${data.col} : Already fired this before , choose another cell`;
+      });
+      socket.on("not your turn", () => {
+        statusBox.textContent = "It's not your turn please wait";
+      });
+      // socket.on("game over", (winner) => {
+      //   statusBox.textContent = `${winner} Won the game`;
+      // });
+      // socket.on("game finished", () => {
+      //   statusBox.textContent = "GAME OVER";
+      // });
+      // socket.on("opponent left", () => {
+      //   statusBox.textContent = "Opponent left. Starting a new game...";
+      //   setTimeout(() => location.reload(), 2000);
+      // });
+      socket.on("game over", (winner) => {
+        const won = winner === myPlayer;
+        overlayTitle.textContent = won ? "YOU WIN!" : "YOU LOSE";
+        overlayTitle.className = won ? "win" : "lose";
+        overlayText.textContent = won
+          ? "You sank the whole enemy fleet."
+          : "Your whole fleet was sunk.";
+        overlay.classList.remove("hidden");
+      });
+      socket.on("game finished", () => {
+        statusBox.textContent = "This game has ended.";
+      });
+      socket.on("opponent left", () => {
+        overlay.classList.add("hidden");
+        statusBox.textContent = "Opponent left. Starting a new game...";
+        setTimeout(() => location.reload(), 2000);
+      });
+   </script>
+  </body>
+</html>
