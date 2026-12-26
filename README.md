@@ -2,7 +2,7 @@
 
 A two-player Battleship game that runs in the browser. Players join a room, place their own fleet, and take turns firing at each other in real time over WebSockets.
 
-**Live demo:** link space
+**Live demo:** https://battleship-multiplayer-game-ak2c.onrender.com/
 
 ## Features
 
